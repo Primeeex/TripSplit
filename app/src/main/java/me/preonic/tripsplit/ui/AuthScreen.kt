@@ -63,6 +63,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import me.preonic.tripsplit.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -84,6 +85,24 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun isPlaceholderClientId(clientId: String): Boolean =
+    clientId.isBlank() || clientId.startsWith("YOUR_")
+
+private fun isAuthConfigCancellation(message: String?): Boolean {
+    if (message.isNullOrBlank()) return false
+    val lower = message.lowercase()
+    return lower.contains("28444") ||
+        lower.contains("developer console") ||
+        lower.contains("developer_error") ||
+        lower.contains("reauth failed") ||
+        lower.contains("not set up correctly") ||
+        lower.contains("fingerprint") ||
+        lower.contains("sha-1") ||
+        lower.contains("sha1") ||
+        lower.contains("client_id") ||
+        lower.contains("misconfigured")
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -102,6 +121,10 @@ fun attemptAutoSignIn(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
+        onUnauthenticated()
+        return
+    }
+    if (isPlaceholderClientId(clientId)) {
         onUnauthenticated()
         return
     }
@@ -149,6 +172,10 @@ fun onGoogleSignInClicked(
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
+    if (isPlaceholderClientId(clientId)) {
+        onAuthError("Google Sign-In is not configured in this build. Set GOOGLE_SERVICES_JSON in your build secrets using your Firebase project config.")
+        return
+    }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
@@ -165,12 +192,22 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            if (isAuthConfigCancellation(e.message)) {
+                onAuthError(
+                    "Google Sign-In configuration error (${e.message}). Make sure this build's signing SHA-1 fingerprint is registered in Firebase for me.preonic.tripsplit."
+                )
+            } else {
+                onAuthCancelled()
+            }
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credentials available: ${e.message}", e)
+            onAuthError("No Google account available on this device. Add a Google account in Settings and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign-in failed. Please try again.")
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Sign-in failed. Please try again."
+            onAuthError(detail)
         }
     }
 }
