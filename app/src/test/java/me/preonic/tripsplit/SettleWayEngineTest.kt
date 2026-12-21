@@ -124,4 +124,18 @@ class SettleWayEngineTest {
         assertEquals("a", transfers[0].toMember.id)
         assertEquals(4400L, transfers[0].amountBaseCents)
     }
+
+    @Test
+    fun iranToman_formatsConvertsAndParsesLargeAmounts() {
+        val cents = SettleWayEngine.parseAmountToCents("25000000", "IRT")
+        assertEquals(2_500_000_000L, cents)
+        assertEquals("IRT 25,000,000", SettleWayEngine.formatMoney(cents!!, "IRT"))
+
+        val irtToUsd = 1.0 / 70000.0
+        val formattedRate = SettleWayEngine.formatFxRate(irtToUsd)
+        assertEquals("0.00001429", formattedRate)
+
+        val usdCents = SettleWayEngine.convertToBaseCents(cents, irtToUsd)
+        assertEquals(35714L, usdCents) // ~$357.14
+    }
 }

@@ -67,9 +67,9 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
         data.category in ['FOOD', 'STAY', 'TRANSIT', 'ACTIVITY', 'SHOPPING', 'OTHER'] &&
         isValidCurrency(data.currency) &&
-        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 1000000000 &&
-        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 100000 &&
-        data.baseAmountCents is int && data.baseAmountCents >= 0 && data.baseAmountCents <= 100000000000 &&
+        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000000 &&
+        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 10000000 &&
+        data.baseAmountCents is int && data.baseAmountCents >= 0 && data.baseAmountCents <= 1000000000000 &&
         isValidId(data.paidByMemberId) &&
         data.splitMode in ['EQUAL', 'EXACT', 'PERCENT', 'SHARES'] &&
         data.shares is map && data.shares.size() >= 1 && data.shares.size() <= 50 &&
@@ -88,9 +88,9 @@ service cloud.firestore {
         isValidId(data.toMemberId) &&
         data.fromMemberId != data.toMemberId &&
         isValidCurrency(data.currency) &&
-        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 1000000000 &&
-        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 100000 &&
-        data.baseAmountCents is int && data.baseAmountCents > 0 && data.baseAmountCents <= 100000000000 &&
+        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000000 &&
+        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 10000000 &&
+        data.baseAmountCents is int && data.baseAmountCents > 0 && data.baseAmountCents <= 1000000000000 &&
         (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
         data.settledDateMillis is int && data.settledDateMillis > 0 &&
         isValidTimestamp(data.createdAt) &&

@@ -197,7 +197,7 @@ fun CurrencyPickerModal(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Select from 15 popular travel currencies",
+                text = "Select from ${CurrencyCatalog.all.size} popular travel currencies",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -47,12 +47,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
           cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;37.0.0"
 
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
@@ -62,6 +67,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
         run: |
+          mkdir -p app/src/main/res/values
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json from secret."
@@ -71,10 +77,11 @@ jobs:
           fi
 
           if [ -n "$FIRESTORE_DATABASE_ID" ]; then
+            DB_ID="$(printf '%s' "$FIRESTORE_DATABASE_ID" | tr -d '\r\n')"
             cat > app/src/main/res/values/firebase_applet_config.xml <<EOF
           <?xml version="1.0" encoding="utf-8" standalone="no"?>
           <resources>
-              <string name="firestore_database_id" translatable="false">${FIRESTORE_DATABASE_ID}</string>
+              <string name="firestore_database_id" translatable="false">${DB_ID}</string>
           </resources>
           EOF
             echo "Restored firebase_applet_config.xml from secret."
@@ -105,54 +112,61 @@ jobs:
             esac
             CREATE_TAG="true"
           else
+            RAW_VER="$(grep -oE 'versionName = "[0-9]+(\.[0-9]+){0,2}"' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+(\.[0-9]+){0,2}' || echo '1.0.0')"
+            G_MAJOR="$(echo "$RAW_VER" | cut -d. -f1)"
+            G_MINOR="$(echo "$RAW_VER" | cut -d. -f2)"
+            G_PATCH="$(echo "$RAW_VER" | cut -d. -f3)"
+            G_MAJOR="${G_MAJOR:-1}"
+            G_MINOR="${G_MINOR:-0}"
+            G_PATCH="${G_PATCH:-0}"
+            GRADLE_VER="${G_MAJOR}.${G_MINOR}.${G_PATCH}"
+
             LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
             if [ -z "$LATEST_TAG" ]; then
-              RAW_VER="$(grep -oE 'versionName = "[0-9]+(\.[0-9]+){0,2}"' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+(\.[0-9]+){0,2}' || echo '1.0.0')"
-              MAJOR="$(echo "$RAW_VER" | cut -d. -f1)"
-              MINOR="$(echo "$RAW_VER" | cut -d. -f2)"
-              PATCH="$(echo "$RAW_VER" | cut -d. -f3)"
-              MAJOR="${MAJOR:-1}"
-              MINOR="${MINOR:-0}"
-              PATCH="${PATCH:-0}"
-              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+              TAG="v${GRADLE_VER}"
             else
               VER="${LATEST_TAG#v}"
               MAJOR="$(echo "$VER" | cut -d. -f1)"
               MINOR="$(echo "$VER" | cut -d. -f2)"
               PATCH="$(echo "$VER" | cut -d. -f3)"
 
-              BUMP="${INPUT_BUMP:-}"
-              if [ -z "$BUMP" ]; then
-                LOG_MSGS="$(git log "${LATEST_TAG}..HEAD" --pretty=format:'%s%n%b' || true)"
-                if echo "$LOG_MSGS" | grep -qE 'BREAKING CHANGE|^(feat|fix|refactor)!(\([^)]+\))?:'; then
-                  BUMP="major"
-                elif echo "$LOG_MSGS" | grep -qE '^feat(\([^)]+\))?:'; then
-                  BUMP="minor"
-                else
-                  BUMP="patch"
+              HIGHEST="$(printf '%s\n%s\n' "$GRADLE_VER" "$VER" | sort -V | tail -n 1)"
+              if [ "$GRADLE_VER" != "$VER" ] && [ "$HIGHEST" = "$GRADLE_VER" ]; then
+                TAG="v${GRADLE_VER}"
+              else
+                BUMP="${INPUT_BUMP:-}"
+                if [ -z "$BUMP" ]; then
+                  LOG_MSGS="$(git log "${LATEST_TAG}..HEAD" --pretty=format:'%s%n%b' || true)"
+                  if echo "$LOG_MSGS" | grep -qE 'BREAKING CHANGE|^(feat|fix|refactor)!(\([^)]+\))?:'; then
+                    BUMP="major"
+                  elif echo "$LOG_MSGS" | grep -qE '^feat(\([^)]+\))?:'; then
+                    BUMP="minor"
+                  else
+                    BUMP="patch"
+                  fi
                 fi
-              fi
 
-              case "$BUMP" in
-                major)
-                  MAJOR=$((MAJOR + 1))
-                  MINOR=0
-                  PATCH=0
-                  ;;
-                minor)
-                  MINOR=$((MINOR + 1))
-                  PATCH=0
-                  ;;
-                *)
-                  PATCH=$((PATCH + 1))
-                  ;;
-              esac
-              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+                case "$BUMP" in
+                  major)
+                    MAJOR=$((MAJOR + 1))
+                    MINOR=0
+                    PATCH=0
+                    ;;
+                  minor)
+                    MINOR=$((MINOR + 1))
+                    PATCH=0
+                    ;;
+                  *)
+                    PATCH=$((PATCH + 1))
+                    ;;
+                esac
+                TAG="v${MAJOR}.${MINOR}.${PATCH}"
+              fi
             fi
             CREATE_TAG="true"
           fi
 
-          if [ "$CREATE_TAG" = "true" ] && git rev-parse "$TAG" >/dev/null 2>&1; then
+          if [ "$CREATE_TAG" = "true" ] && git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::Tag $TAG already exists."
             exit 1
           fi
@@ -174,9 +188,13 @@ jobs:
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            if [ ! -s "$KEYSTORE_FILE" ]; then
+              echo "::error::Decoded release keystore is empty."
+              exit 1
+            fi
             KEYSTORE_PATH="$KEYSTORE_FILE" ./gradlew :app:assembleRelease
-            SRC_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+            SRC_APK="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
             APK_NAME="SettleWay-${TAG}-release.apk"
             BUILD_KIND="release"
           else
@@ -193,7 +211,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
             ./gradlew :app:assembleDebug
-            SRC_APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+            SRC_APK="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
             APK_NAME="SettleWay-${TAG}-debug.apk"
             BUILD_KIND="debug"
           fi
@@ -203,7 +221,7 @@ jobs:
             exit 1
           fi
 
-          mkdir -p dist
+          rm -rf dist && mkdir -p dist
           cp "$SRC_APK" "dist/${APK_NAME}"
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
 
@@ -219,7 +237,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "Release $TAG"
-          git push origin "$TAG"
+          git push origin "refs/tags/$TAG"
 
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
@@ -227,7 +245,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: SettleWay ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          make_latest: "true"
+          make_latest: ${{ steps.build.outputs.build_kind == 'release' && 'true' || 'false' }}
           prerelease: ${{ steps.build.outputs.build_kind != 'release' }}
           files: |
             ${{ steps.build.outputs.apk_path }}

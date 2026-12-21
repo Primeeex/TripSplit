@@ -281,7 +281,7 @@ object SettleWayEngine {
         if (cleaned.isEmpty()) return null
         val value = cleaned.toDoubleOrNull() ?: return null
         if (value.isNaN() || value.isInfinite() || value < 0.0) return null
-        val maxUnits = 10_000_000.0
+        val maxUnits = 1_000_000_000.0
         if (value > maxUnits) return null
         val info = CurrencyCatalog.get(currencyCode)
         val roundedUnits = if (info.decimals == 0) {
@@ -296,7 +296,8 @@ object SettleWayEngine {
         return when {
             rate >= 100.0 -> String.format(Locale.US, "%.2f", rate)
             rate >= 10.0 -> String.format(Locale.US, "%.3f", rate)
-            else -> String.format(Locale.US, "%.4f", rate)
+            rate >= 0.01 -> String.format(Locale.US, "%.4f", rate)
+            else -> String.format(Locale.US, "%.8f", rate).trimEnd('0').trimEnd('.')
         }
     }
 

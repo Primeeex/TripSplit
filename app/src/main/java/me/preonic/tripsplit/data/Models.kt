@@ -123,6 +123,7 @@ object CurrencyCatalog {
         CurrencyInfo("SGD", "S$", "Singapore Dollar", "🇸🇬", 2, 1.33),
         CurrencyInfo("NZD", "NZ$", "New Zealand Dollar", "🇳🇿", 2, 1.66),
         CurrencyInfo("SEK", "kr", "Swedish Krona", "🇸🇪", 2, 10.65),
+        CurrencyInfo("IRT", "IRT ", "Iranian Toman", "🇮🇷", 0, 70000.0),
     )
 
     private val byCode = all.associateBy { it.code }

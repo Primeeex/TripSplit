@@ -327,7 +327,7 @@ fun ExpenseEditorSheet(
                             OutlinedTextField(
                                 value = fxRateText,
                                 onValueChange = { next ->
-                                    if (next.matches(Regex("^\\d*(\\.\\d{0,6})?$"))) {
+                                    if (next.matches(Regex("^\\d*(\\.\\d{0,8})?$"))) {
                                         fxRateText = next
                                         fxEditedManually = true
                                     }

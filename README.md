@@ -4,11 +4,11 @@ Native Android group bill-splitter and multi-currency travel expense app built w
 
 Log shared costs across currencies, split bills unequally down to the exact cent, and view a simplified settle-up plan with shareable plain-text summaries.
 
-**Package:** `me.preonic.tripsplit` · **Version:** `2.0` · **Min SDK:** 24 · **Target SDK:** 37
+**Package:** `me.preonic.tripsplit` · **Version:** `3.0` · **Min SDK:** 24 · **Target SDK:** 37
 
 ## Features
 
-- **Multi-currency expenses:** Log costs in 15 popular travel currencies (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `MXN`, `THB`, `KRW`, `INR`, `BRL`, `SGD`, `NZD`, `SEK`) with live exchange rates from the keyless [Frankfurter API](https://www.frankfurter.app/), offline fallback rates, and per-expense locked FX rates converted to the trip's base currency.
+- **Multi-currency expenses:** Log costs in 16 popular travel currencies (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `MXN`, `THB`, `KRW`, `INR`, `BRL`, `SGD`, `NZD`, `SEK`, `IRT`) with live exchange rates from the keyless [Frankfurter API](https://www.frankfurter.app/), offline fallback rates (including Iranian Toman), and per-expense locked FX rates converted to the trip's base currency.
 - **Flexible unequal splits:**
   - **Equal** — toggle which travelers joined each bill.
   - **Exact** — assign exact amounts per person with live remaining-balance validation.
@@ -58,7 +58,7 @@ firebase-blueprint.json              # Firestore schema documentation
 
 ### Prerequisites
 
-- Android Studio (with JDK 11+)
+- Android Studio (with JDK 21)
 - A Firebase project with **Cloud Firestore** (named database) and **Authentication → Google** enabled
 
 ### Local Setup
