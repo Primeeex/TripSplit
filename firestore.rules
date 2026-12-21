@@ -1,0 +1,215 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCurrency(code) {
+      return code is string && code.size() == 3 && code.matches('^[A-Z]{3}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidColorHex(hex) {
+      return hex is string && hex.size() == 7 && hex.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    // Validation helpers
+    function isValidTrip(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isValidCurrency(data.baseCurrency) &&
+        data.coverKey in ['coast', 'city'] &&
+        (!('dateLabel' in data) || (data.dateLabel is string && data.dateLabel.size() <= 40)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data, userId, tripId) {
+      return data.userId is string && data.userId == userId &&
+        data.tripId is string && data.tripId == tripId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 2 &&
+        isValidColorHex(data.colorHex) &&
+        data.selfMember is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data, userId, tripId) {
+      return data.userId is string && data.userId == userId &&
+        data.tripId is string && data.tripId == tripId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.category in ['FOOD', 'STAY', 'TRANSIT', 'ACTIVITY', 'SHOPPING', 'OTHER'] &&
+        isValidCurrency(data.currency) &&
+        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 1000000000 &&
+        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 100000 &&
+        data.baseAmountCents is int && data.baseAmountCents >= 0 && data.baseAmountCents <= 100000000000 &&
+        isValidId(data.paidByMemberId) &&
+        data.splitMode in ['EQUAL', 'EXACT', 'PERCENT', 'SHARES'] &&
+        data.shares is map && data.shares.size() >= 1 && data.shares.size() <= 50 &&
+        data.baseShares is map && data.baseShares.size() >= 1 && data.baseShares.size() <= 50 &&
+        data.rawSplits is map && data.rawSplits.size() <= 50 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.expenseDateMillis is int && data.expenseDateMillis > 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSettlement(data, userId, tripId) {
+      return data.userId is string && data.userId == userId &&
+        data.tripId is string && data.tripId == tripId &&
+        isValidId(data.fromMemberId) &&
+        isValidId(data.toMemberId) &&
+        data.fromMemberId != data.toMemberId &&
+        isValidCurrency(data.currency) &&
+        data.amountCents is int && data.amountCents > 0 && data.amountCents <= 1000000000 &&
+        data.fxRateToBase is number && data.fxRateToBase > 0 && data.fxRateToBase <= 100000 &&
+        data.baseAmountCents is int && data.baseAmountCents > 0 && data.baseAmountCents <= 100000000000 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.settledDateMillis is int && data.settledDateMillis > 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // Trips
+    match /users/{userId}/trips/{tripId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(tripId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(tripId) &&
+        incoming().keys().hasAll(['userId', 'name', 'baseCurrency', 'coverKey', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'baseCurrency', 'coverKey', 'dateLabel', 'createdAt', 'updatedAt']) &&
+        isValidTrip(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(tripId) &&
+        isValidTrip(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'baseCurrency', 'coverKey', 'dateLabel', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(tripId);
+
+      // Members
+      match /members/{memberId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(tripId) && isValidId(memberId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(memberId) &&
+          incoming().keys().hasAll(['userId', 'tripId', 'name', 'initials', 'colorHex', 'selfMember', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'tripId', 'name', 'initials', 'colorHex', 'selfMember', 'createdAt', 'updatedAt']) &&
+          isValidMember(incoming(), userId, tripId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/trips/$(tripId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(memberId) &&
+          isValidMember(incoming(), userId, tripId) &&
+          incoming().userId == existing().userId &&
+          incoming().tripId == existing().tripId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'colorHex', 'selfMember', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(tripId) && isValidId(memberId);
+      }
+
+      // Expenses
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(tripId) && isValidId(expenseId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(expenseId) &&
+          incoming().keys().hasAll([
+            'userId', 'tripId', 'title', 'category', 'currency',
+            'amountCents', 'fxRateToBase', 'baseAmountCents',
+            'paidByMemberId', 'splitMode', 'shares', 'baseShares', 'rawSplits',
+            'expenseDateMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'tripId', 'title', 'category', 'currency',
+            'amountCents', 'fxRateToBase', 'baseAmountCents',
+            'paidByMemberId', 'splitMode', 'shares', 'baseShares', 'rawSplits',
+            'note', 'expenseDateMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidExpense(incoming(), userId, tripId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/trips/$(tripId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(expenseId) &&
+          isValidExpense(incoming(), userId, tripId) &&
+          incoming().userId == existing().userId &&
+          incoming().tripId == existing().tripId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'currency', 'amountCents', 'fxRateToBase', 'baseAmountCents',
+            'paidByMemberId', 'splitMode', 'shares', 'baseShares', 'rawSplits',
+            'note', 'expenseDateMillis', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(tripId) && isValidId(expenseId);
+      }
+
+      // Settlements
+      match /settlements/{settlementId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(tripId) && isValidId(settlementId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(settlementId) &&
+          incoming().keys().hasAll([
+            'userId', 'tripId', 'fromMemberId', 'toMemberId', 'currency',
+            'amountCents', 'fxRateToBase', 'baseAmountCents',
+            'settledDateMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'tripId', 'fromMemberId', 'toMemberId', 'currency',
+            'amountCents', 'fxRateToBase', 'baseAmountCents',
+            'note', 'settledDateMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidSettlement(incoming(), userId, tripId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/trips/$(tripId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(tripId) && isValidId(settlementId) &&
+          isValidSettlement(incoming(), userId, tripId) &&
+          incoming().userId == existing().userId &&
+          incoming().tripId == existing().tripId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fromMemberId', 'toMemberId', 'currency', 'amountCents',
+            'fxRateToBase', 'baseAmountCents', 'note', 'settledDateMillis', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(tripId) && isValidId(settlementId);
+      }
+    }
+  }
+}

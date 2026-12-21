@@ -1,0 +1,6 @@
+{
+  "name": "SettleWay",
+  "description": "Group bill-splitter and multi-currency travel expense tracker with unequal splits and clean settle-up summaries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
