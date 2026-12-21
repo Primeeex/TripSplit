@@ -1,0 +1,238 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional explicit release tag (e.g. v2.1.0). Leave blank to auto-bump."
+        required: false
+        type: string
+      bump:
+        description: "Version bump when tag is blank"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, Tag & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Restore Firebase configuration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from secret."
+          elif [ ! -f app/google-services.json ]; then
+            cp app/google-services.json.example app/google-services.json
+            echo "::warning::GOOGLE_SERVICES_JSON secret not set; using app/google-services.json.example placeholder."
+          fi
+
+          if [ -n "$FIRESTORE_DATABASE_ID" ]; then
+            cat > app/src/main/res/values/firebase_applet_config.xml <<EOF
+          <?xml version="1.0" encoding="utf-8" standalone="no"?>
+          <resources>
+              <string name="firestore_database_id" translatable="false">${FIRESTORE_DATABASE_ID}</string>
+          </resources>
+          EOF
+            echo "Restored firebase_applet_config.xml from secret."
+          elif [ ! -f app/src/main/res/values/firebase_applet_config.xml ]; then
+            cp app/firebase_applet_config.xml.example app/src/main/res/values/firebase_applet_config.xml
+            echo "::warning::FIRESTORE_DATABASE_ID secret not set; using placeholder value."
+          fi
+
+      - name: Determine release tag
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          git fetch --tags --force
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+            CREATE_TAG="false"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            case "$TAG" in
+              v*) ;;
+              *) TAG="v$TAG" ;;
+            esac
+            CREATE_TAG="true"
+          else
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            if [ -z "$LATEST_TAG" ]; then
+              RAW_VER="$(grep -oE 'versionName = "[0-9]+(\.[0-9]+){0,2}"' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+(\.[0-9]+){0,2}' || echo '1.0.0')"
+              MAJOR="$(echo "$RAW_VER" | cut -d. -f1)"
+              MINOR="$(echo "$RAW_VER" | cut -d. -f2)"
+              PATCH="$(echo "$RAW_VER" | cut -d. -f3)"
+              MAJOR="${MAJOR:-1}"
+              MINOR="${MINOR:-0}"
+              PATCH="${PATCH:-0}"
+              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+            else
+              VER="${LATEST_TAG#v}"
+              MAJOR="$(echo "$VER" | cut -d. -f1)"
+              MINOR="$(echo "$VER" | cut -d. -f2)"
+              PATCH="$(echo "$VER" | cut -d. -f3)"
+
+              BUMP="${INPUT_BUMP:-}"
+              if [ -z "$BUMP" ]; then
+                LOG_MSGS="$(git log "${LATEST_TAG}..HEAD" --pretty=format:'%s%n%b' || true)"
+                if echo "$LOG_MSGS" | grep -qE 'BREAKING CHANGE|^(feat|fix|refactor)!(\([^)]+\))?:'; then
+                  BUMP="major"
+                elif echo "$LOG_MSGS" | grep -qE '^feat(\([^)]+\))?:'; then
+                  BUMP="minor"
+                else
+                  BUMP="patch"
+                fi
+              fi
+
+              case "$BUMP" in
+                major)
+                  MAJOR=$((MAJOR + 1))
+                  MINOR=0
+                  PATCH=0
+                  ;;
+                minor)
+                  MINOR=$((MINOR + 1))
+                  PATCH=0
+                  ;;
+                *)
+                  PATCH=$((PATCH + 1))
+                  ;;
+              esac
+              TAG="v${MAJOR}.${MINOR}.${PATCH}"
+            fi
+            CREATE_TAG="true"
+          fi
+
+          if [ "$CREATE_TAG" = "true" ] && git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG already exists."
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "create_tag=$CREATE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Selected release tag: $TAG (create_tag=$CREATE_TAG)"
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Prepare signing keystore & build APK
+        id: build
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            KEYSTORE_PATH="$KEYSTORE_FILE" ./gradlew :app:assembleRelease
+            SRC_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+            APK_NAME="SettleWay-${TAG}-release.apk"
+            BUILD_KIND="release"
+          else
+            echo "::warning::Release signing secrets missing; building debug APK instead."
+            if [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            ./gradlew :app:assembleDebug
+            SRC_APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+            APK_NAME="SettleWay-${TAG}-debug.apk"
+            BUILD_KIND="debug"
+          fi
+
+          if [ -z "$SRC_APK" ] || [ ! -f "$SRC_APK" ]; then
+            echo "::error::APK output not found."
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$SRC_APK" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+
+          echo "apk_path=dist/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=dist/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "build_kind=$BUILD_KIND" >> "$GITHUB_OUTPUT"
+
+      - name: Create and push git tag
+        if: steps.version.outputs.create_tag == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: SettleWay ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          make_latest: "true"
+          prerelease: ${{ steps.build.outputs.build_kind != 'release' }}
+          files: |
+            ${{ steps.build.outputs.apk_path }}
+            ${{ steps.build.outputs.sha_path }}
+          body: |
+            Automated **${{ steps.build.outputs.build_kind }}** APK build for `SettleWay` (`${{ steps.version.outputs.tag }}`).
+
+            Check the attached `.sha256` file to verify the APK download.

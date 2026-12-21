@@ -16,5 +16,13 @@
 local.properties
 .env
 debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+app/google-services.json
+app/src/main/res/values/firebase_applet_config.xml
+app/build/
+.build-outputs/
+.idea/
 .android-preview/
 *-debug.log
